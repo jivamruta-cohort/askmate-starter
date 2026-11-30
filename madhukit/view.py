@@ -7,7 +7,7 @@ GitHub will say is never a surprise.
 
 from __future__ import annotations
 
-from madhukit import examples, nextup
+from madhukit import examples, nextup, state
 
 _FIELDS = ("id", "kind", "title", "body", "cmd", "file", "at", "options", "goal", "prompt", "count", "ask", "gets", "gives", "approach", "where", "done")
 _LOOK = ("kind", "title", "body", "cmd", "file", "at", "ask", "gets", "gives", "approach", "where", "done")
@@ -46,10 +46,55 @@ def build(e) -> dict:  # noqa: ANN001
     step["phase"] = e.p.phase
     step["chat"] = e.p.chat
     step["examples"] = try_table(e, s)
-    step["stuck"] = s["kind"] in ("write", "break") and step["hints_left"] == 0 and e.p.attempts >= len(s.get("hints", [])) + 2
+    step.update(_help(e, s, step["hints_left"]))
     step["can_show"] = bool(s.get("answer"))
     step["answer"] = s["answer"] if s.get("id") in e.p.shown else None
     return {**out, "step": step}
+
+
+AFTER_LAST_HINT = "That was the last hint. Try once more with it and save. If it still does not work, Madhu shows you the answer."
+
+
+def _help(e, s: dict, hints_left: int) -> dict:  # noqa: ANN001
+    """After the last hint, one more save, then the way out: the answer, Madhu or a mentor (JDT-126). Until that save,
+    `next_help` says so in words, so a greyed-out "No more hints" is never all the student sees. And for a code step,
+    what changed since it last worked, so one wrong word is found and fixed, not fifteen lines thrown away (JDT-127)."""
+    code = s["kind"] in ("write", "break")
+    n = len(s.get("hints", []))
+    stuck = code and hints_left == 0 and (e.p.attempts > e.p.hint_at if n else e.p.attempts >= 2)
+    out = {"stuck": stuck, "next_help": AFTER_LAST_HINT if code and n and not hints_left and not stuck else ""}
+    if code:
+        watch = e.pack.get("watch", [])
+        out["syntax"] = _syntax(e.root, watch)
+        out["changes"] = _mark_error(state.changes(e.root, watch), (e.line or {}).get("error") or out["syntax"])
+        out["can_unrestore"] = bool(state.undo_files(e.root))
+    return out
+
+
+def _syntax(root, watch: list[str]) -> dict | None:  # noqa: ANN001
+    """A file Python cannot read, found without running it. On a Try it step there are no customers to report it, so
+    the table only said "your code did not run"; now the line is named and marked (JDT-127)."""
+    for name in watch:
+        try:
+            compile((root / name).read_text(encoding="utf-8", errors="replace"), name, "exec")
+        except SyntaxError as err:
+            return {"title": "SyntaxError", "plain": "Python could not read this line. Look for a missing colon, bracket or quote.",
+                    "file": name, "line": err.lineno or 1}
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _mark_error(pieces: list[dict], err: dict | None) -> list[dict]:
+    """Say which changed piece holds the line Python stopped at."""
+    if not err or not err.get("line"):
+        return pieces
+    name = str(err.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1]
+    for p in pieces:
+        last = p["line"] + max(len(p["added"]), 1) - 1
+        if p["file"].rsplit("/", 1)[-1] == name and p["line"] <= int(err["line"]) <= last:
+            p["error"] = True
+    return pieces
 
 
 def try_table(e, s: dict) -> list[dict]:  # noqa: ANN001

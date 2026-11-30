@@ -129,6 +129,8 @@ class _Handler(BaseHTTPRequestHandler):
             e.on_hint()
         elif action == "restore":
             e.restore()
+        elif action == "unrestore":
+            e.unrestore()
         elif action == "show":
             e.on_show()
         elif action == "there":

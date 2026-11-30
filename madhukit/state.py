@@ -6,6 +6,7 @@ keeps the last version that worked so a student can try things without fear of l
 
 from __future__ import annotations
 
+import difflib
 import json
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -19,6 +20,7 @@ class Progress:
     step: int = 0
     attempts: int = 0            # real tries on this step: the first hint needs one
     hints: int = 0               # hints shown on this step
+    hint_at: int = 0             # attempts when the last hint opened: one more save after it, and the answer is offered
     phase: str = ""              # steps with two stages use this, such as break then repair
     answered: str = ""           # the student's guess on a predict step, kept so the reveal survives a restart
     best: int = 0                # highest number of happy customers so far
@@ -84,12 +86,64 @@ def snapshot(root: Path, files: list[str]) -> None:
             shutil.copy2(src, target)
 
 
-def restore(root: Path, files: list[str]) -> list[str]:
-    """Put the last working version back. Returns the files restored."""
-    snap = _dir(root) / "snap"
-    done = []
+def _text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _differs(root: Path, name: str) -> bool:
+    saved = _text(_dir(root) / "snap" / name)
+    return saved is not None and saved != _text(root / name)
+
+
+def changes(root: Path, files: list[str], max_lines: int = 40) -> list[dict]:
+    """What changed since the last working version, as small pieces: {file, line, removed, added}. `line` is where the
+    piece starts in the file as it is now, so "Take me there" lands on it. One wrong word in fifteen new lines shows as
+    one piece to look at, not a reason to throw the fifteen lines away (tester, 21 Nov, JDT-127)."""
+    out, budget = [], max_lines
     for name in files:
-        if (snap / name).is_file():
-            shutil.copy2(snap / name, root / name)
-            done.append(name)
+        old, new = _text(_dir(root) / "snap" / name), _text(root / name)
+        if old is None or new is None or old == new:
+            continue
+        a, b = old.splitlines(), new.splitlines()
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag == "equal" or budget <= 0:
+                continue
+            removed, added = a[i1:i2][:budget], b[j1:j2][:budget]
+            budget -= len(removed) + len(added)
+            out.append({"file": name, "line": j1 + 1, "removed": removed, "added": added})
+    return out
+
+
+def restore(root: Path, files: list[str]) -> list[str]:
+    """Put the last working version back, only in the files that changed. The student's version is kept first, so
+    going back is never a loss: `unrestore` brings it back. Returns the files restored."""
+    snap, undo = _dir(root) / "snap", _dir(root) / "undo"
+    done = [name for name in files if _differs(root, name)]
+    if done:
+        shutil.rmtree(undo, ignore_errors=True)
+    for name in done:
+        if (root / name).is_file():
+            (undo / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / name, undo / name)
+        shutil.copy2(snap / name, root / name)
     return done
+
+
+def undo_files(root: Path) -> list[str]:
+    """The files `unrestore` would bring back, or [] once the student has edited them again after going back."""
+    undo = _dir(root) / "undo"
+    names = sorted(p.relative_to(undo).as_posix() for p in undo.rglob("*") if p.is_file()) if undo.is_dir() else []
+    return [] if any(_differs(root, n) for n in names) else names
+
+
+def unrestore(root: Path) -> list[str]:
+    """Bring back the version kept by the last `restore`. Never over new edits: then nothing happens."""
+    names = undo_files(root)
+    for name in names:
+        shutil.copy2(_dir(root) / "undo" / name, root / name)
+    if names:
+        shutil.rmtree(_dir(root) / "undo", ignore_errors=True)
+    return names

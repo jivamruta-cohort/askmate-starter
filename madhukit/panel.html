@@ -65,6 +65,9 @@
   .look { border-style: dashed; } .lookbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   button.back { font-size: 12.5px; padding: 4px 10px; } .lookbar .dim { margin-right: auto; }
   .off.good { border-color: var(--good); } .off.bad { border-color: var(--bad); }
+  details > summary { cursor: pointer; } details[open] > summary { margin-bottom: 8px; }
+  .chg { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); } .chg.err .small b { color: var(--bad); }
+  pre.diff { overflow-x: auto; white-space: pre; } .diff .rm { color: var(--bad); } .diff .ad { color: var(--good); }
   a.btn { display: inline-block; text-decoration: none; background: var(--honey); color: var(--on-honey); border-radius: 8px; padding: 7px 12px; font-weight: 700; }
 </style>
 </head>
@@ -137,10 +140,27 @@
     if (s.kind === "write" || s.kind === "break") {
       h += '<div class="dim small">Change the code, then press <b>Ctrl+S</b>. Madhu checks every save.</div>';
       h += s.hints.map(function (x, i) { return '<div class="hint"><b>Hint ' + (i + 1) + ":</b> " + esc(x) + "</div>"; }).join("");
-      h += '<div class="row">' + (s.kind === "write" ? '<button data-do="hint"' + (s.hints_left ? "" : " disabled") + ">" + (s.hints_left ? "Give me a hint" : "No more hints") + "</button>" : "") +
-        '<button data-do="restore">Go back to my last working version</button></div>';
+      if (s.next_help && s.next_help !== current.msg) h += '<div class="msg">' + esc(s.next_help) + "</div>";   // JDT-126: what comes next
+      h += '<div class="row">' + (s.kind === "write" && s.hints_left ? '<button data-do="hint">Give me a hint</button>' : "") +
+        '<button data-do="restore">Go back to my last working version</button>' +
+        (s.can_unrestore ? '<button data-do="unrestore">Bring back my changes</button>' : "") + "</div>";
     }
     return h;
+  }
+  // JDT-127: what changed since the code last worked, piece by piece, so one wrong word is fixed where it is.
+  function changesCard(v) {
+    var s = v.step, list = s.changes || [];
+    if (!list.length) return "";
+    var files = list.map(function (p) { return p.file; }).filter(function (f, i, a) { return a.indexOf(f) === i; });
+    return '<section class="card"><details open><summary class="eb">What you changed since it last worked (' +
+      esc(files.join(", ")) + ")</summary>" + list.map(function (p) {
+        var lines = p.removed.map(function (x) { return '<span class="rm">- ' + esc(x) + "</span>"; })
+          .concat(p.added.map(function (x) { return '<span class="ad">+ ' + esc(x) + "</span>"; })).join("\n");
+        return '<div class="chg' + (p.error ? " err" : "") + '"><div class="small"><b>' + esc(p.file) + ", line " + esc(p.line) + "</b>" +
+          (p.error ? " &middot; Python stopped here" : "") + '</div><pre class="diff">' + lines + '</pre><div class="row"><button data-there="' +
+          esc(p.file) + '" data-line="' + esc(p.line) + '">Take me there</button></div></div>';
+      }).join("") + '<div class="dim small">Usually one small change here is the problem: fix that line and save. ' +
+      "Going back to your last working version changes only these files, and you can bring your changes back.</div></details></section>";
   }
   // The Try it table: example inputs, what the student's code gives now, and what it should give. Updated on every save.
   function tryTable(s) {
@@ -255,7 +275,7 @@
       h += line(v);
     } else {
       if (v.flash) h += '<div class="flash">&#10003; Finished: ' + esc(v.flash) + ". " + esc(v.msg) + "</div>";
-      h += stepCard(v) + offCard(v) + stuckCard(v) + line(v) + madhu();
+      h += stepCard(v) + offCard(v) + stuckCard(v) + changesCard(v) + line(v) + madhu();
     }
     h += '<footer>Madhu checks your code every time you save. Your work stays on your laptop until you push.</footer>';
     app.innerHTML = h;

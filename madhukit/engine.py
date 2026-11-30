@@ -75,7 +75,7 @@ class Engine:
         self.p.done.append(s.get("id", self.p.step))
         self.p.step += 1
         self.p.finished = self.p.step >= self.total
-        self.p.attempts = self.p.hints = 0
+        self.p.attempts = self.p.hints = self.p.hint_at = 0
         self.p.phase = self.p.answered = ""
         self.p.chat = []
         self.reveal = ""
@@ -215,8 +215,10 @@ class Engine:
             self._say("Have a go first. Save one attempt, even a wrong one. Then I can help.")
         elif self.p.hints < len(hints):
             self.p.hints += 1
+            self.p.hint_at = self.p.attempts
             state.save(self.root, self.p)
-            self._say("")
+            # The last hint must say what comes next, never leave a greyed-out button and nothing else (JDT-126)
+            self._say(_view.AFTER_LAST_HINT if self.p.hints == len(hints) else "")
         return self.msg
 
     def on_show(self) -> None:
@@ -258,9 +260,23 @@ class Engine:
             self._advance("Pushed. GitHub has your work.")
 
     def restore(self) -> str:
-        """Safety net: go back to the last version that worked. Trying things must feel cheap."""
-        files = state.restore(self.root, (self.pack or {}).get("watch", []))
-        self._say("Back to your last working version: " + ", ".join(files) + "." if files else "No working version is saved yet.")
+        """Safety net: go back to the last version that worked. Trying things must feel cheap, and since JDT-127 it
+        costs nothing: only changed files go back, and the student's version is kept to bring back."""
+        watch = (self.pack or {}).get("watch", [])
+        files = state.restore(self.root, watch)
+        if files:
+            self._say(f"Back to your last working version of {', '.join(files)}. Your own version is kept: "
+                      "click Bring back my changes to undo this.")
+        elif not any((self.root / ".madhu" / "snap" / name).is_file() for name in watch):
+            self._say("No working version is saved yet.")
+        else:
+            self._say("Your files already match your last working version.")
+        return self.msg
+
+    def unrestore(self) -> str:
+        files = state.unrestore(self.root)
+        self._say(f"Your changes are back in {', '.join(files)}." if files else
+                  "Nothing to bring back: you changed the files again after going back, and Madhu never overwrites that.")
         return self.msg
 
     # ---- what to show ----

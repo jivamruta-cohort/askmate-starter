@@ -6,7 +6,9 @@ which is never committed.
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -105,5 +107,27 @@ class Portal:
         reply = self._call("/kit/ask", {
             "ticket": ticket, "question": question, "code": code, "title": view.get("title", ""),
             "step": (view.get("step") or {}).get("title", ""), "score": f"{line.get('happy', 0)} of {line.get('total', 0)}",
-            "failing": f"{bad.get('ask', '')}: wanted {bad.get('wanted', '')}, got {bad.get('said', '')}"}, timeout=WAIT_S)
+            "failing": f"{bad.get('ask', '')}: wanted {bad.get('wanted', '')}, got {bad.get('said', '')}" if bad else "",
+            **step_context(view)}, timeout=WAIT_S)
         return (reply or {}).get("reply") or "I cannot reach the portal right now. Try a hint instead."
+
+
+def _plain(html_text: object) -> str:
+    """Pack text is written as HTML for the panel. The model reads words."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(html_text or ""))).split())
+
+
+def step_context(view: dict) -> dict:
+    """What the student sees on this step, so Madhu answers about THIS step and THIS code, not in general (JDT-126: a
+    reply about customers while the step was about one function's Try it table). Only pack text and the student's own
+    work: no name, no email, nothing else from the laptop."""
+    s = view.get("step") or {}
+    task = " ".join(_plain(s.get(k)) for k in ("body", "ask", "gets", "gives", "done") if s.get(k))
+    task += (" How to approach it: " + " / ".join(_plain(a) for a in s["approach"])) if s.get("approach") else ""
+    err = (view.get("line") or {}).get("error") or s.get("syntax") or {}
+    rows = [f"{r.get('input')} -> gives {r.get('got')}, should give {r.get('want')}" for r in s.get("examples") or [] if not r.get("ok")]
+    pieces = [f"{p['file']} line {p['line']}: removed {p['removed']} added {p['added']}" for p in s.get("changes") or []]
+    return {"task": task[:1500], "file": str(s.get("file", ""))[:100],
+            "error": f"{err.get('title', '')}: {err.get('plain', '')} ({err.get('file', '')}, line {err.get('line', '')})" if err else "",
+            "rows": "\n".join(rows[:6])[:800], "hints": "\n".join(_plain(h) for h in s.get("hints") or [])[:800],
+            "changes": "\n".join(pieces)[:1500]}
