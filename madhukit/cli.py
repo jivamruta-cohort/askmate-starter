@@ -5,6 +5,7 @@ The terminal always works, even if the panel cannot open, so everything importan
 
 from __future__ import annotations
 
+import secrets
 import sys
 import textwrap
 import threading
@@ -149,14 +150,18 @@ def _code_of(root: Path, files: list[str]) -> str:
 
 def _asker(engine: Engine, portal: Portal):  # noqa: ANN202
     """Ask Madhu from the panel. The student's code leaves this machine only here, when they click."""
+    talk = {"ticket": None, "history": [], "thread": ""}     # one conversation per task, in this process only
+
     def ask(question: str, view: dict) -> str:
+        if view.get("code", "") != talk["ticket"]:
+            talk.update(ticket=view.get("code", ""), history=[], thread=secrets.token_hex(8))
         files = list((engine.pack or {}).get("watch", []))
         focus = (view.get("step") or {}).get("file", "")
         if focus in files:              # this step's file first, so the portal's length cap never cuts it off (JDT-126)
             files.remove(focus)
             files.insert(0, focus)
         code = _code_of(engine.root, files)
-        return portal.ask(view.get("code", ""), question, view, code)
+        return portal.ask(view.get("code", ""), question, view, code, history=talk["history"], thread=talk["thread"])
     return ask
 
 

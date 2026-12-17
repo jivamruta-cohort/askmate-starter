@@ -99,7 +99,7 @@ class Portal:
             return []
         return (self._call(f"/kit/todo?ticket={urllib.parse.quote(ticket)}") or {}).get("items", [])
 
-    def ask(self, ticket: str, question: str, view: dict, code: str) -> str:
+    def ask(self, ticket: str, question: str, view: dict, code: str, history: list | None = None, thread: str = "") -> str:
         if not self.url or not self.token:
             return "Connect me first: run python madhu.py connect in a terminal."
         line = view.get("line") or {}
@@ -108,7 +108,9 @@ class Portal:
             "ticket": ticket, "question": question, "code": code, "title": view.get("title", ""),
             "step": (view.get("step") or {}).get("title", ""), "score": f"{line.get('happy', 0)} of {line.get('total', 0)}",
             "failing": f"{bad.get('ask', '')}: wanted {bad.get('wanted', '')}, got {bad.get('said', '')}" if bad else "",
-            **step_context(view)}, timeout=WAIT_S)
+            **step_context(view), "history": (history or [])[-6:], "thread": thread}, timeout=WAIT_S)
+        if history is not None and (reply or {}).get("sig"):        # only Madhu's own answer joins the conversation
+            history += [{"role": "user", "content": question}, {"role": "assistant", "content": reply["reply"], "sig": reply["sig"]}]
         return (reply or {}).get("reply") or "I cannot reach the portal right now. Try a hint instead."
 
 

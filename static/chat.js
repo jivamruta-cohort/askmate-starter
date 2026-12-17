@@ -3,12 +3,18 @@
 (function () {
   var chat = document.getElementById("chat"), form = document.getElementById("ask"), input = document.getElementById("q");
 
+  // The question box is stuck to the bottom of the window, so scrolling a message to the window's bottom hid it behind the
+  // box. The box is the last thing on the page: scrolling to the page's end shows the newest messages just above it.
+  function toEnd() {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+
   function add(text, who) {
     var div = document.createElement("div");
     div.className = "msg " + who;
     div.textContent = text;
     chat.appendChild(div);
-    div.scrollIntoView({ block: "end" });
+    toEnd();
   }
 
   fetch("/healthz").then(function (r) { return r.json(); }).then(function (h) {
@@ -32,6 +38,7 @@
       .then(function (data) {
         add(data.answer || "Sorry, something went wrong.", "bot");
         document.getElementById("resting").hidden = !data.resting;
+        toEnd();                                          // the note above the box can move the page, so scroll again
       })
       .catch(function () { add("The app is waking up. Please try again in a minute.", "bot"); });
   });
